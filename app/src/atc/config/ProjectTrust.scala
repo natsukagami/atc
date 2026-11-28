@@ -31,11 +31,14 @@ object ProjectTrust:
       * `provider/alias (model id)`: the name is the repository's to choose, and "local-vault"
       * may be a remote model. Empty when the name is one of the user's own models. */
     classifiedAs: List[String] = Nil,
+    environment: List[atc.perms.EnvironmentRule] = Nil,
   ):
     def isEmpty: Boolean =
       commands.isEmpty && hosts.isEmpty && classifiedModel.isEmpty && keys.isEmpty && !webSearch
 
-    /** What the user is asked to trust, one row per kind, with every entry. */
+    private[ProjectTrust] def approval: String =
+      if environment.isEmpty then fingerprint else s"env:$fingerprint"
+
     def describe: List[String] =
       val defined = if classifiedAs.isEmpty then "" else s", which it defines as ${classifiedAs.mkString(" and ")}"
       List(
@@ -44,11 +47,11 @@ object ProjectTrust:
         classifiedModel.map(model => s"sends classified data to the model $model$defined"),
         Option.when(keys.nonEmpty)(s"binds the keys ${keys.mkString(", ")} in .atc/keys.properties"),
         Option.when(webSearch)("turns on the provider's web search, which the allowed hosts do not limit"),
-      ).flatten
+      ).flatten ++ atc.perms.EnvironmentRule.describe(environment)
 
   /** Grants of the project at `root` the user has not trusted, and whether an earlier
     * version of them was trusted. */
-  final case class Pending(root: Path, grants: Grants, changed: Boolean)
+  final case class Pending(root: Path, grants: Grants, changed: Boolean, environmentRemoved: Boolean = false)
 
   /** The untrusted grants of the project `cwd` belongs to, with the store in `atcDir`; `None`
     * when it has none or they are trusted. */
@@ -68,16 +71,22 @@ object ProjectTrust:
     else
       val grants = of(config, keys)
       val recorded = read(atcDir).get(key(root))
-      Option.when(!grants.isEmpty && !recorded.contains(grants.fingerprint))(
-        Pending(root, grants, changed = recorded.isDefined)
+      val review = !grants.isEmpty || grants.environment.nonEmpty || recorded.exists(_.startsWith("env:"))
+      Option.when(review && !recorded.contains(grants.approval))(
+        Pending(
+          root,
+          grants,
+          changed = recorded.isDefined,
+          environmentRemoved = grants.environment.isEmpty && recorded.exists(_.startsWith("env:"))
+        )
       )
 
   /** Trust what the project `cwd` belongs to grants now. */
   def trust(cwd: Path, atcDir: Path): Unit =
-    Config.projectRoot(cwd).foreach(root => record(root, of(readConfig(root), readKeys(root)).fingerprint, atcDir))
+    Config.projectRoot(cwd).foreach(root => record(root, of(readConfig(root), readKeys(root)).approval, atcDir))
 
   /** Trust the grants `pending` describes, and not a later version of the files. */
-  def trust(pending: Pending, atcDir: Path): Unit = record(pending.root, pending.grants.fingerprint, atcDir)
+  def trust(pending: Pending, atcDir: Path): Unit = record(pending.root, pending.grants.approval, atcDir)
 
   /** Write the starter project config in `dir` ([[Config.initProject]]) and trust it, since ATC
     * wrote what it grants. A key file that `dir` already had and the user has not trusted keeps
@@ -101,6 +110,10 @@ object ProjectTrust:
     // sends classified data to no model.
     for key <- Removed if json.value.get(key).exists(!_.isNull) do json.value.remove(key)
     for entry <- webSearchEntries(json) do entry.remove("webSearch")
+    for env <- json.value.get("env").flatMap(_.objOpt) do
+      for (name, value) <- env.toList if atc.perms.EnvironmentRule.parse(name, value).values.nonEmpty
+      do
+        env.remove(name)
     layer.copy(json = json, config = ConfigLayer.settings(json, layer.path.fold("")(_.toString)))
 
   private val Removed = Set("commands", "hosts", "classifiedModel")
@@ -167,6 +180,11 @@ object ProjectTrust:
     val classifiedAs = defined.toList.flatMap(_.value.toList).collect:
       case (name, entry) if name.contains('/') =>
         entry.objOpt.flatMap(_.get("name")).flatMap(_.strOpt).fold(name)(id => s"$name (model id $id)")
+    val environment = json.value.get("env").toList.flatMap(_.obj.toList.sortBy(_._1)).map((name, value) =>
+      atc.perms.EnvironmentRule.parse(name, value)
+    )
+    if environment.nonEmpty then
+      granted("env") = ujson.Obj.from(environment.map(rule => rule.name -> ujson.Arr.from(rule.values.distinct.sorted)))
     val digest = MessageDigest.getInstance("SHA-256").nn.digest(ujson.write(granted).getBytes(UTF_8))
     Grants(
       commands,
@@ -176,6 +194,7 @@ object ProjectTrust:
       webSearch,
       HexFormat.of().nn.formatHex(digest),
       classifiedAs,
+      environment,
     )
 
   private def key(root: Path): String = PlatformPath.portable(PlatformPath.canonical(root))
