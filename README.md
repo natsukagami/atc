@@ -384,15 +384,8 @@ What it adds beyond its own files (pre-approved commands and hosts, a classified
 provider web search, the keys in its `.atc/keys.properties`) applies only after ATC has
 shown it to you and you chose to trust it; ATC asks again when that part changes. A project
 config that belongs to another user is ignored.
-`/config` shows the current settings and permission policy without printing API keys.
-`/config reload` rereads the files. Startup and reload show `+` additions and `-` removals
-with their source file paths when a project needs approval again. If you decline, the config loads without those project
-grants. Reload keeps the conversation. Changes to permissions, sandbox mode, or REPL
-settings restart the sandbox and stop its background work; only permission or mode changes
-also clear session permission grants. `/config edit` opens
-the settings menu; `/config <setting> <value>` can also change a setting for the session
-or save it to a file. The exact merge
-rules are in [doc/development.md](doc/development.md#configuration-semantics).
+Use `/config` to view settings, `/config edit` to change them, and `/config reload` to reread
+configuration files. See [configuration semantics](doc/development.md#configuration-semantics).
 
 ```json
 {
