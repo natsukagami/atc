@@ -384,8 +384,8 @@ What it adds beyond its own files (pre-approved commands and hosts, a classified
 provider web search, the keys in its `.atc/keys.properties`) applies only after ATC has
 shown it to you and you chose to trust it; ATC asks again when that part changes. A project
 config that belongs to another user is ignored.
-Use `/config` to view settings, `/config edit` to change them, and `/config reload` to reread
-configuration files. See [configuration semantics](doc/development.md#configuration-semantics).
+`/config` shows the active settings and permission policy. The exact merge
+rules are in [doc/development.md](doc/development.md#configuration-semantics).
 
 ```json
 {

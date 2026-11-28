@@ -129,21 +129,11 @@ final class Models(args: Cli.Args, start: Configuration, atcDir: Path):
   def reload(): Unit =
     val global = atcDir.resolve("config.json").nn
     val files = Config.load(args.cwd, args.config, global, start.bundledGlobal, trustProject = args.approveAll)
-    val next = withSession(files)
-    val nextCatalog = next.catalog(ChatModel.listModels, lists)
-    configuration = next
-    catalog = nextCatalog
+    configuration =
+      if session.isEmpty then files
+      else Configuration.combine(files.layers :+ ConfigLayer.session(ujson.Obj.from(session)), files.keys)
+    catalog = configuration.catalog(ChatModel.listModels, lists)
     applyWebSearch()
-
-  private def withSession(files: Configuration): Configuration =
-    if session.isEmpty then files
-    else Configuration.combine(files.layers :+ ConfigLayer.session(ujson.Obj.from(session)), files.keys)
-
-  /** Stage fresh clients so changed provider settings or keys cannot leave an old client in use. */
-  private[atc] def reloaded(files: Configuration): Models =
-    val next = Models(args, withSession(files), atcDir)
-    next.session = session
-    next
 
   private def applyWebSearch(): Unit =
     val default = configuration.settings.webSearch.getOrElse(false)

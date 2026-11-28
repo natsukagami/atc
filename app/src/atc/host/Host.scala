@@ -18,12 +18,10 @@ final class Host(
   private[host] val llm: HostLlm,
   private[host] val ui: HostUi,
   /** Paths git ignores are left out of listings (config `respectGitignore`). */
-  ignoredPaths: => GitIgnore = GitIgnore.Disabled,
+  private[host] val gitIgnore: GitIgnore = GitIgnore.Disabled,
   /** The environment variables holding provider keys, removed from every command's environment. */
   private[host] val keyVariables: () => Set[String] = () => Set.empty,
 ) extends Interface, Derivations, HostPaths, HostFiles, HostProcesses, HostNetwork, HostInteraction, HostMonitors:
-
-  private[host] def gitIgnore: GitIgnore = ignoredPaths
 
   /** Report how many spawned processes and monitors are live, after either changed. Never
     * called holding a registry's lock: the port draws on the screen, whose lock is held while

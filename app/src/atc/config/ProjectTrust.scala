@@ -61,8 +61,8 @@ object ProjectTrust:
         val (unchanged, added) = current.distinct.partition(value => beforeSet(prefix + value))
         val entries = List(
           Option.when(unchanged.nonEmpty)(Plain(unchanged.mkString(", "))),
-          Option.when(added.nonEmpty)(Added(s"${added.mkString(", ")} (now in $config)")),
-          Option.when(removed.nonEmpty)(Removed(s"${removed.mkString(", ")} (was in $config)")),
+          Option.when(added.nonEmpty)(Added(s"${added.mkString(", ")} (added in $config)")),
+          Option.when(removed.nonEmpty)(Removed(s"${removed.mkString(", ")} (originally in $config)")),
         ).flatten
         Option.when(entries.nonEmpty)(Plain(label) :: entries.flatMap(entry => List(Plain(", "), entry)).drop(1))
 
@@ -70,9 +70,9 @@ object ProjectTrust:
       def source(row: String): String =
         if row.startsWith(KeyBindingPrefix) then PlatformPath.display(Config.keysPath(root)) else config
       val removed = before.filter(row => separate(row) && !nextSet(row))
-        .map(row => List(Removed(s"$row (was in ${source(row)})")))
+        .map(row => List(Removed(s"$row (originally in ${source(row)})")))
       val rest = next.filter(separate).map: row =>
-        List(if beforeSet(row) then Plain(row) else Added(s"$row (now in ${source(row)})"))
+        List(if beforeSet(row) then Plain(row) else Added(s"$row (added in ${source(row)})"))
       List(
         grouped("pre-approves the commands ", CommandPrefix, grants.commands),
         grouped("allows the hosts ", HostPrefix, grants.hosts),

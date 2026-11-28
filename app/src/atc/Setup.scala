@@ -99,7 +99,7 @@ object Setup:
 
     def confirmTrust(current: Configuration): Configuration =
       ProjectTrust.pending(args.cwd, Config.globalDir).filterNot(_ => args.approveAll) match
-        case Some(pending) if confirmProjectTrust(pending, tui, interactive, startup = true) =>
+        case Some(pending) if confirmProjectTrust(pending, tui, interactive) =>
           ProjectTrust.trust(pending, Config.globalDir)
           load()
         case _ => current
@@ -122,12 +122,11 @@ object Setup:
         tui.info(s"Project config: ${PlatformPath.display(root.resolve(".atc").nn)}, above this directory.")
     configuration
 
-  /** Ask about a specific snapshot. Reload offers no Quit option. */
-  private[atc] def confirmProjectTrust(
+  /** Ask about the pending project grants at startup. */
+  private def confirmProjectTrust(
     pending: ProjectTrust.Pending,
     tui: Tui,
     interactive: Boolean,
-    startup: Boolean,
   ): Boolean =
     val file = Config.projectPath(pending.root)
     val source = if Files.isRegularFile(file) then file else Config.keysPath(pending.root)
@@ -147,7 +146,7 @@ object Setup:
       val question = "Trust this project's config?"
       val answer =
         if tui.menusAvailable then
-          tui.choose(question, List(trust, without) ++ Option.when(startup)("Quit"), initial = 1)
+          tui.choose(question, List(trust, without, "Quit"), initial = 1)
         else Option.when(tui.confirm(question))(trust)
       answer match
         case Some(`trust`) => true

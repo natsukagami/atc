@@ -2,7 +2,7 @@ package atc
 
 import atc.agent.{Agent, AgentEnvironment, InputPredictor, TurnOutcome}
 import atc.commands.{Commands, SlashCommand}
-import atc.config.{Config, Configuration, ProjectTrust}
+import atc.config.{Config, Configuration}
 import atc.host.{FileChange, Host, HostLlm, HostOutput, HostUi}
 import atc.lib.Todo
 import atc.llm.ChatModel
@@ -24,12 +24,9 @@ final class App(args: Cli.Args, val tui: Tui):
     * first-run offers of [[Setup.load]] (which may end the program instead). */
   val configuration: Configuration = Setup.load(args, tui)
   /** The effective settings. The *policy* lists live on `configuration`. */
-  private var activeFiles = configuration
-  private var activeConfig: Config = configuration.settings
-  def config: Config = activeConfig
+  val config: Config = configuration.settings
 
-  private var activeModels = Models(args, configuration, Config.globalDir)
-  def models: Models = activeModels
+  val models: Models = Models(args, configuration, Config.globalDir)
   private val initialModel: ChatModel = models.initial(tui.warn)
   private val initialClassified: Option[ChatModel] = models.classified(message =>
     tui.warn(s"$message. Classified data is not sent to any model until /classifiedmodel chooses one.")
@@ -94,8 +91,7 @@ final class App(args: Cli.Args, val tui: Tui):
       if args.prompt.isDefined then None else withClockPaused(tui.askUser(question, options, multiple))
     def showTodos(items: List[Todo]): Unit = tui.showTodos(items)
   /** Listings hide what git ignores unless the config turns that off. */
-  private lazy val ignoredPaths = GitIgnore(cwd, policy)
-  private def gitIgnore: GitIgnore = if config.respectGitignore then ignoredPaths else GitIgnore.Disabled
+  private val gitIgnore: GitIgnore = if config.respectGitignore then GitIgnore(cwd, policy) else GitIgnore.Disabled
   val host: Host = Host(policy, cwd, output, llm, hostUi, gitIgnore, () => models.configuration.keyVariables)
 
   // ── agent ─────────────────────────────────────────────────────────
@@ -133,77 +129,6 @@ final class App(args: Cli.Args, val tui: Tui):
     enabled = config.predictInput && canPredict,
   )
   private def canPredict: Boolean = tui.suggestionsAvailable && args.prompt.isEmpty
-
-  /** Reload between turns. Validate and prepare the new clients before replacing live state. */
-  private[atc] def reloadConfig(): Unit =
-    var approved = Option.empty[ProjectTrust.Pending]
-    val files = Config.load(
-      cwd,
-      args.config,
-      Config.globalPath,
-      configuration.bundledGlobal,
-      trustProject = args.approveAll,
-      approveProject = pending =>
-        val accept = Setup.confirmProjectTrust(pending, tui, args.prompt.isEmpty, startup = false)
-        if accept then approved = Some(pending)
-        accept,
-    )
-    val previous = models
-    if files == activeFiles && approved.isEmpty &&
-      files.layers == previous.configuration.layers.filterNot(_.origin == atc.config.Origin.Session) &&
-      files.keys == previous.configuration.keys
-    then
-      tui.info("Configuration is unchanged.")
-    else
-      val next = previous.reloaded(files)
-      val settings = next.configuration.settings
-      val mode = if settings.mode == config.mode then policy.mode
-      else args.mode.orElse(settings.mode.map(Mode.parse)).getOrElse(Mode.Full)
-      val (permissionsChanged, restartSandbox) = App.reloadImpact(activeFiles, files, policy.mode != mode)
-      val rules = Option.when(permissionsChanged)(files.fileRules(cwd))
-      val (model, classified) =
-        try
-          next.useMode(mode)
-          val selected =
-            if settings.model == config.model && settings.effort == config.effort then
-              scala.util.Try(next.catalog.find(agent.model.ref)).toOption.map: spec =>
-                val client = next.client(spec)
-                client.effort = agent.model.effort.filter(client.efforts.contains)
-                client
-            else None
-          val model = selected.getOrElse(next.initial(tui.warn))
-          val classified = next.classified(tui.warn)
-          approved.foreach(ProjectTrust.trust(_, Config.globalDir))
-          (model, classified)
-        catch
-          case scala.util.control.NonFatal(e) =>
-            next.close()
-            throw e
-      predictor.invalidate() // any pending guess still refers to the old model client
-      if restartSandbox then
-        host.stopMonitors()
-        host.killProcesses()
-        sandbox.close()
-      rules.foreach: updated =>
-        policy.resetSession()
-        policy.configure(updated, settings.commands, settings.hosts, settings.denyCommands, settings.denyHosts)
-        policy.mode = mode
-      activeFiles = files
-      activeModels = next
-      activeConfig = settings
-      agent.model = model
-      agent.classifiedModel = classified
-      agent.extraInstructions = settings.instructions
-      agent.config = settings
-      useSettings(settings)
-      previous.close()
-      if restartSandbox then sandbox.warm()
-      updateStatus()
-      val detail =
-        if permissionsChanged then " The sandbox and session permission grants were reset."
-        else if restartSandbox then " The sandbox was restarted."
-        else ""
-      tui.success(s"Configuration reloaded.$detail")
 
   /** Apply the settings `/config` may change to the running session. The
     * models take up `webSearch` when [[Models.reload]] loads it. */
@@ -356,17 +281,6 @@ final class App(args: Cli.Args, val tui: Tui):
     case m => s"${m.label} > "
 
 object App:
-  /** Permission changes revoke old grants and stop work started under the old policy.
-    * Compiler settings require a fresh REPL too, but do not revoke grants. */
-  private[atc] def reloadImpact(before: Configuration, after: Configuration, modeChanged: Boolean): (Boolean, Boolean) =
-    val old = before.settings
-    val next = after.settings
-    val permissionsChanged = modeChanged || before.rules != after.rules || old.commands != next.commands ||
-      old.hosts != next.hosts || old.denyCommands != next.denyCommands || old.denyHosts != next.denyHosts
-    val restartSandbox = permissionsChanged || old.safeMode != next.safeMode ||
-      old.executionTimeoutMs != next.executionTimeoutMs
-    (permissionsChanged, restartSandbox)
-
   /** Thrown to end the program from setup, before there is anything to run. */
   final case class Exit(code: Int) extends RuntimeException(s"exit $code")
 

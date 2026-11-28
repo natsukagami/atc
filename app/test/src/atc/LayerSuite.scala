@@ -652,37 +652,16 @@ class LayerSuite extends munit.FunSuite:
           Plain("pre-approves the commands "),
           Plain("keep command"),
           Plain(", "),
-          Added(s"new command (now in $config)"),
+          Added(s"new command (added in $config)"),
           Plain(", "),
-          Removed(s"old command (was in $config)")
+          Removed(s"old command (originally in $config)")
         ),
-        List(Plain("allows the hosts "), Removed(s"old.example (was in $config)")),
-        List(Removed(s"key binding: OLD_KEY (was in ${PlatformPath.display(keys)})")),
-        List(Added(s"key binding: NEW_KEY (now in ${PlatformPath.display(keys)})")),
+        List(Plain("allows the hosts "), Removed(s"old.example (originally in $config)")),
+        List(Removed(s"key binding: OLD_KEY (originally in ${PlatformPath.display(keys)})")),
+        List(Added(s"key binding: NEW_KEY (added in ${PlatformPath.display(keys)})")),
       )
     )
     assert(!Files.readString(atcDir.resolve(ProjectTrust.StoreFile)).nn.contains("private-old"))
-
-  test("reload approval gates the exact project snapshot that was shown"):
-    val w = World(project = """{ "commands": ["first command"] }""")
-    val path = Config.projectPath(w.cwd)
-    val declined = Config.load(w.cwd, None, w.globalPath, approveProject = _ => false)
-    assertEquals(declined.settings.commands, Nil)
-    val accepted = Config.load(
-      w.cwd,
-      None,
-      w.globalPath,
-      approveProject = pending =>
-        assertEquals(
-          pending.diff.map(_.map(_.text).mkString),
-          List(s"pre-approves the commands + first command (now in ${PlatformPath.display(path)})")
-        )
-        Files.writeString(path, """{ "commands": ["later command"] }""")
-        ProjectTrust.trust(pending, w.globalPath.getParent.nn)
-        true,
-    )
-    assertEquals(accepted.settings.commands, List("first command"))
-    assertEquals(Config.load(w.cwd, None, w.globalPath).settings.commands, Nil)
 
   test("writing the starter config trusts it, unless the project already waited for trust"):
     def withKeys(binding: String): World =

@@ -93,10 +93,5 @@ object Commands:
           case (Cmd.Mode, _ :: Nil) => Mode.values.toList.map(_.label)
           case (Cmd.Perms, _ :: Nil) => List("revoke")
           case (Cmd.Monitors, _ :: Nil) => List("stop")
-          case (Cmd.Config, _ :: Nil) => List("reload", "show", "edit") ++
-              ConfigCommands.Setting.values.toList.map(_.key)
-          case (Cmd.Config, key :: _ :: Nil) => ConfigCommands.Setting.named(key).fold(Nil)(_.choices)
-          case (Cmd.Config, key :: _ :: _ :: Nil) if ConfigCommands.Setting.named(key).isDefined =>
-            ConfigCommands.ScopeNames
           case _ => Nil
     case Nil => Nil
