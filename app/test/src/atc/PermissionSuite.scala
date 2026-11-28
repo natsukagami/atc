@@ -295,7 +295,7 @@ class PermissionSuite extends munit.FunSuite:
     val show = fixture("value", "LEVEL")
     val pattern = s"LEVEL=debug ${stageLine(show)}"
     val e = intercept[SecurityException](env.host.withEnv(Map("LEVEL" -> "debug")) { env.host.exec(show) })
-    assert(e.getMessage.nn.contains(s"requestExec(Set(${ScalaSource.stringLiteral(pattern)})"), e.getMessage)
+    assert(e.getMessage.nn.contains("env = Map(\"LEVEL\" -> \"debug\")"), e.getMessage)
     env.decisions = List(Decision.AllowOnce)
     val out = env.host.withEnv(Map("LEVEL" -> "debug")) {
       env.host.requestExec(Set(pattern), "debug logs") { env.host.exec(show).stdout.trim }
@@ -304,6 +304,21 @@ class PermissionSuite extends munit.FunSuite:
     val request = env.requests.head
     assertEquals(request.asInstanceOf[ExecRequest].commands, List(pattern))
     assert(request.details.exists(_.contains("NAME=value sets a variable")), request.details)
+
+  test("structured env permission shows command and overrides separately"):
+    val env = TestEnv(commands = Nil)
+    import env.given
+    val show = fixture("value", "LEVEL")
+    val overrides = Map("LEVEL" -> "debug")
+    env.decisions = List(Decision.AllowOnce)
+    val output = env.host.requestExec(List(stageLine(show)), "debug logs", env = overrides) {
+      env.host.exec(show, Nil, ExecOptions(env = overrides)).stdout.trim
+    }
+    assertEquals(output, "debug")
+    val details = env.requests.head.details
+    assert(details.exists(row => row.startsWith("env override:") && row.endsWith("LEVEL=debug")), details)
+    assert(details.exists(row => row.startsWith("command 1:") && row.endsWith(stageLine(show))), details)
+    intercept[SecurityException](env.host.exec(show, Nil, ExecOptions(env = overrides)))
 
   test("a grant for an assignment alone permits no command"):
     // `LEVEL=debug` is a word prefix of `LEVEL=debug <any command>`; the bare command must pass by itself.
@@ -328,7 +343,7 @@ class PermissionSuite extends munit.FunSuite:
     import env.given
     val show = fixture("value", "LEVEL")
     val e = intercept[SecurityException](env.host.withEnv(Map("LEVEL" -> "x git y")) { env.host.exec(show) })
-    assert(e.getMessage.nn.contains("LEVEL=\\\"x git y\\\""), e.getMessage)
+    assert(e.getMessage.nn.contains("env = Map(\"LEVEL\" -> \"x git y\")"), e.getMessage)
 
   test("only a pattern that begins with NAME= permits a variable"):
     // `*` and `*value*` match every assignment line too; they permit commands, not variables.
@@ -377,7 +392,40 @@ class PermissionSuite extends munit.FunSuite:
     assertEquals(duplicate.isFailure, Platform.isWindows, "one variable on Windows, two elsewhere")
     for command <- List(s"A=1 ${fixture("value", "A")}", s"'A=1' ${fixture("value", "A")}") do
       val e = intercept[IllegalArgumentException](env.host.exec(command))
-      assert(e.getMessage.nn.contains("withEnv(Map(\"A\" -> ...))"), e.getMessage)
+      assert(e.getMessage.nn.contains("ExecOptions(env = Map(\"A\" -> ...))"), e.getMessage)
+
+  test("per-command environment overrides respect config patterns and hard denials"):
+    val dir = TestEnv.tempDir("env-config")
+    val global = dir.resolve("config.json").nn
+    Files.writeString(global, """{"env":{"APP_*":["/nix/store/*","./*"],"APP_LOCKED":null,"EXACT":"debug"}}""")
+    val rules = atc.config.Config.load(dir, None, global).environmentRules
+    val env = TestEnv(commands = List(valuePattern, "APP_LOCKED=*"), environmentRules = rules)
+    import env.given
+    def show(name: String, value: String)(using Exec): String =
+      env.host.exec(fixture("value", name), Nil, ExecOptions(env = Map(name -> value))).stdout.trim
+    assertEquals(show("APP_ROOT", "./local"), "./local")
+    assertEquals(show("EXACT", "debug"), "debug")
+    intercept[SecurityException](show("APP_ROOT", "/other"))
+    env.decisions = List(Decision.AllowOnce)
+    val overrides = Map("APP_ROOT" -> "/other")
+    assertEquals(
+      env.host.requestExec(List(stageLine(fixture("value", "APP_ROOT"))), "different value", env = overrides) {
+        show("APP_ROOT", "/other")
+      },
+      "/other"
+    )
+    intercept[SecurityException](env.host.requestExec(
+      List(stageLine(fixture("value", "APP_LOCKED"))),
+      "forbidden value",
+      env = Map("APP_LOCKED" -> "./local")
+    ) { fail("must not run") })
+    assertEquals(env.requests.size, 1)
+    intercept[SecurityException](show("APP_LOCKED", "./local"))
+    intercept[SecurityException](show("UNLISTED", "debug"))
+    intercept[SecurityException](env.host.exec("unapproved", Nil, ExecOptions(env = Map("EXACT" -> "debug"))))
+    intercept[SecurityException](env.host.withEnv(Map("APP_LOCKED" -> "./local")) {
+      env.host.exec(fixture("value", "APP_LOCKED"))
+    })
 
   test("every command has git refuse a directory that only looks like a bare repository"):
     val env = TestEnv(commands =

@@ -241,7 +241,8 @@ object HttpResponse
  *  feed to the command's standard input (stdin is closed either way, so a command
  *  that reads it gets EOF instead of hanging). */
 @assumeSafe
-case class ExecOptions(workingDir: String = ".", timeoutMs: Long = 600_000L, stdin: String = "")
+case class ExecOptions(workingDir: String = ".", timeoutMs: Long = 600_000L, stdin: String = "",
+                       env: Map[String, String] = Map.empty)
 @assumeSafe
 object ExecOptions
 
@@ -549,6 +550,9 @@ trait Interface:
    *  ambient full `FileSystem^`. */
   def requestExec[T](commands: Iterable[String])(op: Exec^ ?=> T)(using UserIO^, Exec^): T
   def requestExec[T](commands: Iterable[String], reason: String)(op: Exec^ ?=> T)(using UserIO^, Exec^): T
+  /** Request commands with the same `env` map you will pass in `ExecOptions`; this does not set the variables itself. */
+  def requestExec[T](commands: Iterable[String], reason: String, env: Map[String, String])
+                    (op: Exec^ ?=> T)(using UserIO^, Exec^): T
 
   /** Set environment variables for the commands run inside `op`: every `exec`,
    *  `execOutput` and `spawn` there, and each stage of a pipeline, starts with
@@ -557,7 +561,7 @@ trait Interface:
    *  back. A nested block adds to the outer one and wins on a shared name. Names
    *  are letters, digits and `_`, not starting with a digit.
    *
-   *  A command needs its own permission and, for each variable, one for
+   *  A command needs its own permission and, for each variable not preapproved by `env` config, one for
    *  `NAME=value command`: running `cargo test` with `RUST_LOG=debug` needs
    *  `cargo test` and `RUST_LOG=debug cargo test` (`RUST_LOG=* cargo *` permits any
    *  value). A refusal names the patterns to request. A process spawned here keeps
@@ -576,7 +580,7 @@ trait Interface:
   /** Run a command without a general shell. A one-line `command` honours quotes
    *  and supports pipelines with `|`, input `<`, output `>` / `>>`, and `2>&1`.
    *  `&&`, `;`, `||`, `&`, `$(...)`, globs and `$VAR` are not interpreted; run
-   *  separate steps in Scala. A leading `NAME=value` is refused: use `withEnv`.
+   *  separate steps in Scala. A leading `NAME=value` is refused: use `ExecOptions(env = Map(...))`.
    *  With an explicit `args` sequence, `command` must be one program and every
    *  argument is passed verbatim.
    *

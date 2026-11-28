@@ -502,6 +502,18 @@ and the configured permissions.
 
 ### Permission configuration
 
+Pass child-only overrides with `exec(command, args, ExecOptions(env = Map("APP_ROOT" -> "./build")))`.
+The `env` config also applies to `withEnv` and `spawn`:
+
+```json
+{ "env": { "APP_*": ["/nix/store/*", "./*"], "APP_LOCKED": null, "APP_MODE": "debug" } }
+```
+
+`*` matches any sequence of characters. A string is a single pattern; `null` (or `[]`) forbids
+an override without changing the inherited value, even if another rule would approve it.
+A matching value pattern preapproves the override. Project approvals require project trust.
+Unmatched overrides still need `NAME=value command` permission, and the command itself always needs permission.
+
 - Grant the least you need, and start in the least mode that works: read-only, then local,
   then full (which is the one that adds the network).
 - Do not grant shells or interpreters as commands; list the exact subcommands you mean.

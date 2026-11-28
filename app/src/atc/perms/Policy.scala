@@ -94,6 +94,7 @@ final class Policy(
   prompter: PermissionPrompter,
   denyCommands: List[String] = Nil,
   denyHosts: List[String] = Nil,
+  private[atc] val environmentRules: List[EnvironmentRule] = Nil,
 ):
   private val base = Scope(ScopeId.Base, None)
   private val scopes = TrieMap[ScopeId, Scope](ScopeId.Base -> base)
@@ -227,7 +228,13 @@ final class Policy(
       (!assigning || GlobMatcher.startsWithAssignment(p)) && GlobMatcher.permitsCommand(commandLine, p)
     )
 
-  def requestExec(parentId: ScopeId, requested: List[String], reason: String): ScopeId =
+  def requestExec(
+    parentId: ScopeId,
+    requested: List[String],
+    reason: String,
+    environment: List[String] = Nil,
+    stages: List[String] = Nil
+  ): ScopeId =
     val commands = normalized(requested)
     val parent = scope(parentId)
     if !mode.allowsExec then
@@ -238,7 +245,7 @@ final class Policy(
     // The scope therefore holds only the patterns the user approved.
     val missing = commands.filterNot(permits(commandPatterns(parent), _))
     if missing.nonEmpty then
-      decide(ExecRequest(missing, reason), s"commands ${missing.mkString(", ")}") {
+      decide(ExecRequest(missing, reason, environment, stages), s"commands ${missing.mkString(", ")}") {
         base.synchronized(base.commands ++= missing)
       }
     openScope(parent, commands = missing)
@@ -411,4 +418,7 @@ final class Policy(
     if denyCommands.nonEmpty then lines += s"  always refused: ${denyCommands.mkString(", ")}"
     lines += s"Hosts:    ${listOf(baseHosts)}${session(base.hosts)}"
     if denyHosts.nonEmpty then lines += s"  always refused: ${denyHosts.mkString(", ")}"
+    if environmentRules.nonEmpty then
+      lines += "Child environment overrides (forbidden rules take precedence):"
+      lines ++= EnvironmentRule.describe(environmentRules).map(row => "  " + PermissionRequest.visible(row))
     lines.result().mkString("\n")

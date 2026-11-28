@@ -116,6 +116,10 @@ object GlobMatcher:
     * runs with is matched. */
   def startsWithAssignment(value: String): Boolean = assignmentEnd(value.trim).isDefined
 
+  private[perms] def leadingAssignment(value: String): Option[String] =
+    val trimmed = value.trim
+    assignmentEnd(trimmed).map(trimmed.substring(0, _))
+
   /** Where a leading `NAME=value` word ends (at the space after it, or the end): the
     * value as `CommandLine.assignment` renders it, plain or in `"..."` with `\` escapes.
     * A program word never has that shape; the command parser refuses it. */
