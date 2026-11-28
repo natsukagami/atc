@@ -159,7 +159,8 @@ final class App(args: Cli.Args, val tui: Tui):
       val settings = next.configuration.settings
       val mode = if settings.mode == config.mode then policy.mode
       else args.mode.orElse(settings.mode.map(Mode.parse)).getOrElse(Mode.Full)
-      val rules = files.fileRules(cwd)
+      val (permissionsChanged, restartSandbox) = App.reloadImpact(activeFiles, files, policy.mode != mode)
+      val rules = Option.when(permissionsChanged)(files.fileRules(cwd))
       val (model, classified) =
         try
           next.useMode(mode)
@@ -178,13 +179,15 @@ final class App(args: Cli.Args, val tui: Tui):
           case scala.util.control.NonFatal(e) =>
             next.close()
             throw e
-      predictor.invalidate()
-      host.stopMonitors()
-      host.killProcesses()
-      sandbox.close()
-      policy.resetSession()
-      policy.configure(rules, settings.commands, settings.hosts, settings.denyCommands, settings.denyHosts)
-      policy.mode = mode
+      predictor.invalidate() // any pending guess still refers to the old model client
+      if restartSandbox then
+        host.stopMonitors()
+        host.killProcesses()
+        sandbox.close()
+      rules.foreach: updated =>
+        policy.resetSession()
+        policy.configure(updated, settings.commands, settings.hosts, settings.denyCommands, settings.denyHosts)
+        policy.mode = mode
       activeFiles = files
       activeModels = next
       activeConfig = settings
@@ -194,9 +197,13 @@ final class App(args: Cli.Args, val tui: Tui):
       agent.config = settings
       useSettings(settings)
       previous.close()
-      sandbox.warm()
+      if restartSandbox then sandbox.warm()
       updateStatus()
-      tui.success("Configuration reloaded. The sandbox and session permission grants were reset.")
+      val detail =
+        if permissionsChanged then " The sandbox and session permission grants were reset."
+        else if restartSandbox then " The sandbox was restarted."
+        else ""
+      tui.success(s"Configuration reloaded.$detail")
 
   /** Apply the settings `/config` may change to the running session. The
     * models take up `webSearch` when [[Models.reload]] loads it. */
@@ -349,6 +356,17 @@ final class App(args: Cli.Args, val tui: Tui):
     case m => s"${m.label} > "
 
 object App:
+  /** Permission changes revoke old grants and stop work started under the old policy.
+    * Compiler settings require a fresh REPL too, but do not revoke grants. */
+  private[atc] def reloadImpact(before: Configuration, after: Configuration, modeChanged: Boolean): (Boolean, Boolean) =
+    val old = before.settings
+    val next = after.settings
+    val permissionsChanged = modeChanged || before.rules != after.rules || old.commands != next.commands ||
+      old.hosts != next.hosts || old.denyCommands != next.denyCommands || old.denyHosts != next.denyHosts
+    val restartSandbox = permissionsChanged || old.safeMode != next.safeMode ||
+      old.executionTimeoutMs != next.executionTimeoutMs
+    (permissionsChanged, restartSandbox)
+
   /** Thrown to end the program from setup, before there is anything to run. */
   final case class Exit(code: Int) extends RuntimeException(s"exit $code")
 

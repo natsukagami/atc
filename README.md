@@ -387,8 +387,9 @@ config that belongs to another user is ignored.
 `/config` shows the current settings and permission policy without printing API keys.
 `/config reload` rereads the files. Startup and reload show `+` additions and `-` removals
 with their source file paths when a project needs approval again. If you decline, the config loads without those project
-grants. When a reload applies changes, it keeps the conversation but resets the sandbox,
-stops its background work, and clears temporary permission grants. `/config edit` opens
+grants. Reload keeps the conversation. Changes to permissions, sandbox mode, or REPL
+settings restart the sandbox and stop its background work; only permission or mode changes
+also clear session permission grants. `/config edit` opens
 the settings menu; `/config <setting> <value>` can also change a setting for the session
 or save it to a file. The exact merge
 rules are in [doc/development.md](doc/development.md#configuration-semantics).

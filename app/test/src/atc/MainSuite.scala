@@ -7,6 +7,16 @@ import java.nio.file.{Files, Paths}
 
 /** CLI parsing, launcher transport, and argument validation. */
 class MainSuite extends munit.FunSuite:
+
+  test("reload restarts the sandbox only for permissions, mode, or REPL settings"):
+    val config = atc.config.Config()
+    val before = atc.config.Configuration(Nil, config, Nil)
+    def impact(next: atc.config.Config, modeChanged: Boolean = false) =
+      App.reloadImpact(before, before.copy(settings = next), modeChanged)
+    assertEquals(impact(config.copy(predictInput = !config.predictInput)), (false, false))
+    assertEquals(impact(config.copy(executionTimeoutMs = None)), (false, true))
+    assertEquals(impact(config.copy(denyHosts = List("example.org"))), (true, true))
+    assertEquals(impact(config, modeChanged = true), (true, true))
   private def parse(args: String*): Cli.Args = Cli.parse(args.toList)
 
   test("defaults and the long/short flag forms"):
