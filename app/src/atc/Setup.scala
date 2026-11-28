@@ -99,10 +99,42 @@ object Setup:
 
     def confirmTrust(current: Configuration): Configuration =
       ProjectTrust.pending(args.cwd, Config.globalDir).filterNot(_ => args.approveAll) match
-        case Some(pending) if confirmProjectTrust(pending, tui, interactive) =>
-          ProjectTrust.trust(pending, Config.globalDir)
-          load()
-        case _ => current
+        case None => current
+        case Some(pending) =>
+          // A project may ship a key file alone: then that is the file to name.
+          val (what, file) =
+            if Files.isRegularFile(Config.projectPath(pending.root)) then
+              "project config" -> Config.projectPath(pending.root)
+            else "project key file" -> Config.keysPath(pending.root)
+          val config = PlatformPath.display(file)
+          val state = if pending.changed then "has changed since you trusted it" else "is not one you have trusted"
+          if pending.changed && pending.previous.isEmpty then
+            tui.info("The previous approval has no grant details; showing all current grants.")
+          else if pending.changed then
+            tui.info("Key values and some model settings are not shown and may also have changed.")
+          if !interactive then
+            tui.warn(s"$config $state, so this run goes without what it adds (--approve-all takes it):")
+            pending.diff.foreach(tui.diffLine)
+            current
+          else
+            tui.warn(s"The $what $config $state. It:")
+            pending.diff.foreach(tui.diffLine)
+            val trustIt = "Trust it"
+            val without = "Run without these grants"
+            val answer =
+              // The menu opens on running without them: Enter alone must not trust a config
+              // the user has not read.
+              if tui.menusAvailable then
+                tui.choose("Trust this project's config?", List(trustIt, without, "Quit"), initial = 1)
+              else Some(if tui.confirm("Trust this project's config?") then trustIt else without)
+            answer match
+              case Some(`trustIt`) =>
+                ProjectTrust.trust(pending, Config.globalDir)
+                load()
+              case Some("Quit") => throw App.Exit(0)
+              case _ =>
+                tui.info("Running without them; the agent asks for the commands and hosts it needs.")
+                current
 
     def load() = Config.load(args.cwd, args.config, bundledGlobal, trustProject = args.approveAll)
 
@@ -121,39 +153,6 @@ object Setup:
       .foreach: root =>
         tui.info(s"Project config: ${PlatformPath.display(root.resolve(".atc").nn)}, above this directory.")
     configuration
-
-  /** Ask about the pending project grants at startup. */
-  private def confirmProjectTrust(
-    pending: ProjectTrust.Pending,
-    tui: Tui,
-    interactive: Boolean,
-  ): Boolean =
-    val file = Config.projectPath(pending.root)
-    val source = if Files.isRegularFile(file) then file else Config.keysPath(pending.root)
-    val state = if pending.changed then "has changed since you trusted it" else "has not been trusted"
-    tui.warn(s"${PlatformPath.display(source)} $state. Project grants (+ added, - removed):")
-    if pending.changed && pending.previous.isEmpty then
-      tui.info("The previous approval has no grant details; showing all current grants.")
-    else if pending.changed then
-      tui.info("Key values and some model settings are not shown and may also have changed.")
-    pending.diff.foreach(tui.diffLine)
-    if !interactive then
-      tui.warn("Running without these grants (--approve-all takes them).")
-      false
-    else
-      val trust = "Trust it"
-      val without = "Continue without these grants"
-      val question = "Trust this project's config?"
-      val answer =
-        if tui.menusAvailable then
-          tui.choose(question, List(trust, without, "Quit"), initial = 1)
-        else Option.when(tui.confirm(question))(trust)
-      answer match
-        case Some(`trust`) => true
-        case Some("Quit") => throw App.Exit(0)
-        case _ =>
-          tui.info("Continuing without these project grants.")
-          false
 
   /** Save what setting up a provider produced besides its config entry: the key
     * the user typed, and the model list fetched with it. */
