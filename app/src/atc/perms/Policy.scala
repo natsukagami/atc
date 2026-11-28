@@ -88,13 +88,35 @@ private[perms] final class Scope(val id: ScopeId, val parent: Option[Scope]):
   * would permit a denied command or host fails at once instead of prompting.
   */
 final class Policy(
-  val rules: List[FileRule],
-  baseCommands: List[String],
-  baseHosts: List[String],
+  initialRules: List[FileRule],
+  initialCommands: List[String],
+  initialHosts: List[String],
   prompter: PermissionPrompter,
   denyCommands: List[String] = Nil,
   denyHosts: List[String] = Nil,
 ):
+  private case class Rules(
+    files: List[FileRule],
+    commands: List[String],
+    hosts: List[String],
+    deniedCommands: List[String],
+    deniedHosts: List[String]
+  )
+  @volatile private var configured = Rules(initialRules, initialCommands, initialHosts, denyCommands, denyHosts)
+  def rules: List[FileRule] = configured.files
+  private def baseCommands = configured.commands
+  private def baseHosts = configured.hosts
+
+  private[atc] def configure(
+    files: List[FileRule],
+    commands: List[String],
+    hosts: List[String],
+    deniedCommands: List[String],
+    deniedHosts: List[String]
+  ): Unit =
+    matchingRulesCache.synchronized:
+      configured = Rules(files, commands, hosts, deniedCommands, deniedHosts)
+      matchingRulesCache.clear()
   private val base = Scope(ScopeId.Base, None)
   private val scopes = TrieMap[ScopeId, Scope](ScopeId.Base -> base)
   private val nextId = AtomicLong(1L)
@@ -213,7 +235,7 @@ final class Policy(
 
   /** The `denyCommands` pattern refusing `commandLine`, if any. */
   def commandDenied(commandLine: String): Option[String] =
-    denyCommands.find(GlobMatcher.matchesCommand(commandLine, _))
+    configured.deniedCommands.find(GlobMatcher.matchesCommand(commandLine, _))
 
   def commandAllowed(scopeId: ScopeId, commandLine: String): Boolean =
     mode.allowsExec && commandDenied(commandLine).isEmpty && permits(commandPatterns(scope(scopeId)), commandLine)
@@ -232,7 +254,7 @@ final class Policy(
     val parent = scope(parentId)
     if !mode.allowsExec then
       throw SecurityException(s"Access denied: the sandbox is in ${mode.label} mode; commands cannot be run")
-    refuseDenied("command", commands, denyCommands, GlobMatcher.matchesCommand)
+    refuseDenied("command", commands, configured.deniedCommands, GlobMatcher.matchesCommand)
     // A pattern counts as held when its own spelling is permitted, which does not make
     // it a subset: `./run.sh` is held under `*.sh` yet would also permit `./run.sh -x`.
     // The scope therefore holds only the patterns the user approved.
@@ -248,7 +270,7 @@ final class Policy(
   private def hostPatterns(s: Scope): List[String] = baseHosts ++ s.chain.flatMap(_.hosts)
 
   /** The `denyHosts` pattern refusing `host`, if any. */
-  def hostDenied(host: String): Option[String] = denyHosts.find(GlobMatcher.matchesHost(host, _))
+  def hostDenied(host: String): Option[String] = configured.deniedHosts.find(GlobMatcher.matchesHost(host, _))
 
   def hostAllowed(scopeId: ScopeId, host: String): Boolean =
     mode.allowsNetwork && hostDenied(host).isEmpty &&
@@ -259,7 +281,7 @@ final class Policy(
     val parent = scope(parentId)
     if !mode.allowsNetwork then
       throw SecurityException(s"Access denied: the sandbox is in ${mode.label} mode; the network is not reachable")
-    refuseDenied("host", hosts, denyHosts, GlobMatcher.matchesHost)
+    refuseDenied("host", hosts, configured.deniedHosts, GlobMatcher.matchesHost)
     // Coverage is by glob/canonical-host matching, not textual equality. In
     // particular, a standing `*` grant needs no prompt for a concrete host and
     // an exact `::1` grant covers the equivalent expanded IPv6 spelling.
@@ -408,7 +430,7 @@ final class Policy(
       lines += "Session file grants:"
       lines ++= base.fileGrants.reverse.map((p, a) => s"  ${PlatformPath.portable(p)}: ${a.label}")
     lines += s"Commands: ${listOf(baseCommands)}${session(base.commands)}"
-    if denyCommands.nonEmpty then lines += s"  always refused: ${denyCommands.mkString(", ")}"
+    if configured.deniedCommands.nonEmpty then lines += s"  always refused: ${configured.deniedCommands.mkString(", ")}"
     lines += s"Hosts:    ${listOf(baseHosts)}${session(base.hosts)}"
-    if denyHosts.nonEmpty then lines += s"  always refused: ${denyHosts.mkString(", ")}"
+    if configured.deniedHosts.nonEmpty then lines += s"  always refused: ${configured.deniedHosts.mkString(", ")}"
     lines.result().mkString("\n")

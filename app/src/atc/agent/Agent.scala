@@ -27,7 +27,7 @@ final class Agent(
   initialModel: ChatModel,
   /** The model that may see classified data; switchable with `/classifiedmodel`. */
   @volatile var classifiedModel: Option[ChatModel],
-  extraInstructions: Option[String],
+  @volatile var extraInstructions: Option[String],
   taskState: () => (TaskNotes, List[Todo]) = () => (TaskNotes(), Nil),
 ):
   @volatile private var currentModel = initialModel

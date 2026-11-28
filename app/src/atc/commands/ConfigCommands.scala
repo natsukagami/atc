@@ -15,12 +15,13 @@ final class ConfigCommands(app: App):
   import app.{models, tui}
   import ConfigCommands.*
 
-  /** No argument opens the settings menu (without menus, shows the configuration);
-    * `show` shows it; `<setting> [value [session|project|global]]` changes one. */
+  /** No argument (or `show`) prints the configuration. `reload` rereads it;
+    * `edit` opens the settings menu; `<setting> [value [session|project|global]]` changes one. */
   def run(arg: String): Unit =
     arg.trim.split("\\s+").toList.filter(_.nonEmpty) match
-      case Nil => if tui.menusAvailable then tui.menuLoop("Settings")(() => entries()) else show()
-      case "show" :: Nil => show()
+      case Nil | "show" :: Nil => show()
+      case "reload" :: Nil => app.reloadConfig()
+      case "edit" :: Nil => if tui.menusAvailable then tui.menuLoop("Settings")(() => entries()) else show()
       case name :: rest =>
         Setting.named(name) match
           case None =>
@@ -43,7 +44,6 @@ final class ConfigCommands(app: App):
     val keys = current.keys
     if keys.sources.nonEmpty then
       tui.println(s"key bindings: ${keys.names.mkString(", ")} (from ${keys.sources.mkString(", ")})")
-    // The sandbox keeps the settings it started with; /config changes only the rest.
     val started = app.config
     val settings = List(
       "safeMode" -> started.safeMode.toString,
@@ -52,6 +52,7 @@ final class ConfigCommands(app: App):
       "respectGitignore" -> started.respectGitignore.toString,
     ) ++ Setting.values.map(s => s.key -> s.current(current.settings))
     tui.println(settings.map((key, value) => s"$key=$value").mkString(" "))
+    tui.println(app.policy.configSummary.linesIterator.map(atc.perms.PermissionRequest.visible).mkString("\n"))
     tui.println(s"open permission scopes: ${app.policy.openScopeCount}")
 
   /** A row per setting, with its value in force, opening [[edit]]. */

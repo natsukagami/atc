@@ -634,6 +634,46 @@ class LayerSuite extends munit.FunSuite:
     assertEquals(ProjectTrust.pending(w.cwd, atcDir), None)
     assertEquals(Config.load(w.cwd, None, w.globalPath).settings.commands, List("make test"))
 
+  test("project grant diffs show additions and removals without exposing key values"):
+    val w = World(project = """{ "commands": ["old command", "keep command"], "hosts": ["old.example"] }""")
+    val atcDir = w.globalPath.getParent.nn
+    val keys = Config.keysPath(w.cwd)
+    Files.writeString(keys, "OLD_KEY=private-old\n")
+    ProjectTrust.trust(w.cwd, atcDir)
+    Files.writeString(Config.projectPath(w.cwd), """{ "commands": ["keep command", "new command"] }""")
+    Files.writeString(keys, "NEW_KEY=private-new\n")
+    val pending = ProjectTrust.pending(w.cwd, atcDir).get
+    assertEquals(
+      pending.diff,
+      List(
+        "- command: old command",
+        "- host: old.example",
+        "- key binding: OLD_KEY",
+        "+ command: new command",
+        "+ key binding: NEW_KEY",
+        "  command: keep command",
+      )
+    )
+    assert(!Files.readString(atcDir.resolve(ProjectTrust.StoreFile)).nn.contains("private-old"))
+
+  test("reload approval gates the exact project snapshot that was shown"):
+    val w = World(project = """{ "commands": ["first command"] }""")
+    val path = Config.projectPath(w.cwd)
+    val declined = Config.load(w.cwd, None, w.globalPath, approveProject = _ => false)
+    assertEquals(declined.settings.commands, Nil)
+    val accepted = Config.load(
+      w.cwd,
+      None,
+      w.globalPath,
+      approveProject = pending =>
+        assertEquals(pending.diff, List("+ command: first command"))
+        Files.writeString(path, """{ "commands": ["later command"] }""")
+        ProjectTrust.trust(pending, w.globalPath.getParent.nn)
+        true,
+    )
+    assertEquals(accepted.settings.commands, List("first command"))
+    assertEquals(Config.load(w.cwd, None, w.globalPath).settings.commands, Nil)
+
   test("writing the starter config trusts it, unless the project already waited for trust"):
     def withKeys(binding: String): World =
       val w = World(global = "")

@@ -384,9 +384,13 @@ What it adds beyond its own files (pre-approved commands and hosts, a classified
 provider web search, the keys in its `.atc/keys.properties`) applies only after ATC has
 shown it to you and you chose to trust it; ATC asks again when that part changes. A project
 config that belongs to another user is ignored.
-`/config` changes the settings that cannot loosen the sandbox (input prediction,
-notifications, web search, compaction, how much API documentation the prompt holds) for the
-session or in either file. The exact merge
+`/config` shows the current settings and permission policy without printing API keys.
+`/config reload` rereads the files. Startup and reload show `+` additions and `-` removals
+when a project needs approval again. If you decline, the config loads without those project
+grants. When a reload applies changes, it keeps the conversation but resets the sandbox,
+stops its background work, and clears temporary permission grants. `/config edit` opens
+the settings menu; `/config <setting> <value>` can also change a setting for the session
+or save it to a file. The exact merge
 rules are in [doc/development.md](doc/development.md#configuration-semantics).
 
 ```json

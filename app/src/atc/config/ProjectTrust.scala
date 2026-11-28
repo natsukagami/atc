@@ -48,7 +48,25 @@ object ProjectTrust:
 
   /** Grants of the project at `root` the user has not trusted, and whether an earlier
     * version of them was trusted. */
-  final case class Pending(root: Path, grants: Grants, changed: Boolean)
+  final case class Pending(root: Path, grants: Grants, changed: Boolean, previous: Option[List[String]] = None):
+    def diff: List[String] =
+      val next = rows(grants)
+      val before = previous.getOrElse(Nil)
+      val removed = before.filterNot(next.contains).map("- " + _)
+      val added = next.filterNot(before.contains).map("+ " + _)
+      val unchanged = next.filter(before.contains).map("  " + _)
+      removed ++ added ++ unchanged
+
+  private def rows(grants: Grants): List[String] =
+    val classified = grants.classifiedModel.map: model =>
+      val definition = if grants.classifiedAs.isEmpty then "" else s" → ${grants.classifiedAs.mkString(", ")}"
+      s"classified model: $model$definition"
+    grants.commands.distinct.map("command: " + _) ++
+      grants.hosts.distinct.map("host: " + _) ++
+      grants.keys.map("key binding: " + _) ++ classified.toList ++
+      Option.when(grants.webSearch)("provider web search (not limited by allowed hosts)")
+
+  private case class Recorded(fingerprint: String, rows: Option[List[String]])
 
   /** The untrusted grants of the project `cwd` belongs to, with the store in `atcDir`; `None`
     * when it has none or they are trusted. */
@@ -68,16 +86,16 @@ object ProjectTrust:
     else
       val grants = of(config, keys)
       val recorded = read(atcDir).get(key(root))
-      Option.when(!grants.isEmpty && !recorded.contains(grants.fingerprint))(
-        Pending(root, grants, changed = recorded.isDefined)
+      Option.when(!grants.isEmpty && !recorded.exists(_.fingerprint == grants.fingerprint))(
+        Pending(root, grants, changed = recorded.isDefined, previous = recorded.flatMap(_.rows))
       )
 
   /** Trust what the project `cwd` belongs to grants now. */
   def trust(cwd: Path, atcDir: Path): Unit =
-    Config.projectRoot(cwd).foreach(root => record(root, of(readConfig(root), readKeys(root)).fingerprint, atcDir))
+    Config.projectRoot(cwd).foreach(root => record(root, of(readConfig(root), readKeys(root)), atcDir))
 
   /** Trust the grants `pending` describes, and not a later version of the files. */
-  def trust(pending: Pending, atcDir: Path): Unit = record(pending.root, pending.grants.fingerprint, atcDir)
+  def trust(pending: Pending, atcDir: Path): Unit = record(pending.root, pending.grants, atcDir)
 
   /** Write the starter project config in `dir` ([[Config.initProject]]) and trust it, since ATC
     * wrote what it grants. A key file that `dir` already had and the user has not trusted keeps
@@ -89,9 +107,12 @@ object ProjectTrust:
     if created.nonEmpty && !waiting then trust(root, atcDir)
     created
 
-  private def record(root: Path, fingerprint: String, atcDir: Path): Unit =
-    val store = read(atcDir).updated(key(root), fingerprint)
-    val text = ujson.write(ujson.Obj.from(store.toList.sortBy(_._1).map((k, v) => k -> ujson.Str(v))), indent = 2)
+  private def record(root: Path, grants: Grants, atcDir: Path): Unit =
+    val store = read(atcDir).updated(key(root), Recorded(grants.fingerprint, Some(rows(grants))))
+    val entries = store.toList.sortBy(_._1).map: (path, entry) =>
+      path -> entry.rows.fold[ujson.Value](ujson.Str(entry.fingerprint)): previous =>
+        ujson.Obj("fingerprint" -> entry.fingerprint, "rows" -> ujson.Arr.from(previous))
+    val text = ujson.write(ujson.Obj.from(entries), indent = 2)
     OwnerOnlyFiles.replace(atcDir.resolve(StoreFile).nn, TextFiles.strictUtf8(text + "\n"), keepPermissions = false)
 
   /** `layer` without the settings that need trust. */
@@ -181,11 +202,19 @@ object ProjectTrust:
   private def key(root: Path): String = PlatformPath.portable(PlatformPath.canonical(root))
 
   /** The recorded fingerprints; an unreadable store trusts nothing. */
-  private def read(atcDir: Path): Map[String, String] =
+  private def read(atcDir: Path): Map[String, Recorded] =
     val file = atcDir.resolve(StoreFile).nn
     try
       if !Files.isRegularFile(file) then Map.empty
-      else ujson.read(Files.readString(file).nn).obj.toMap.collect { case (k, ujson.Str(v)) => k -> v }
+      else
+        ujson.read(Files.readString(file).nn).obj.iterator.flatMap:
+          case (path, ujson.Str(hash)) => Some(path -> Recorded(hash, None))
+          case (path, value) =>
+            for
+              fields <- value.objOpt
+              hash <- fields.get("fingerprint").flatMap(_.strOpt)
+            yield path -> Recorded(hash, fields.get("rows").flatMap(_.arrOpt).map(_.toList.flatMap(_.strOpt)))
+        .toMap
     catch
       case e: Exception =>
         Debug.log(s"ignoring $file: ${Debug.message(e)}")

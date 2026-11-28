@@ -323,6 +323,7 @@ object Config:
     global: Path,
     bundledGlobal: Boolean = false,
     trustProject: Boolean = false,
+    approveProject: ProjectTrust.Pending => Boolean = _ => false,
   ): Configuration =
     explicit.foreach: path =>
       if !Files.exists(path) then throw IllegalArgumentException(s"Explicit config does not exist: $path")
@@ -346,7 +347,7 @@ object Config:
     val untrusted = !trustProject && root.exists: r =>
       val config = read.find(_.origin == Origin.Project).fold(ujson.Obj())(_.json)
       val bindings = keys.files.collectFirst { case (p, b) if projectKeys.contains(p) => b }
-      ProjectTrust.pending(r, config, bindings.getOrElse(Map.empty), atcDir).isDefined
+      ProjectTrust.pending(r, config, bindings.getOrElse(Map.empty), atcDir).exists(p => !approveProject(p))
     val layers = read.map(l => if untrusted && l.origin == Origin.Project then ProjectTrust.withoutGrants(l) else l)
     val bundled = Option.when(bundledGlobal && !layers.exists(_.origin == Origin.Global))(ConfigLayer.bundled)
     val trustedKeys = if untrusted then KeyBindings(keys.files.filterNot((p, _) => projectKeys.contains(p))) else keys

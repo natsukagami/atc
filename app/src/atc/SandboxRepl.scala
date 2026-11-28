@@ -14,7 +14,7 @@ import java.util.concurrent.{ExecutionException, FutureTask}
   * the model's answer instead of the first tool call, and is replaced when the
   * mode changes or the conversation starts over. The policy and the host are
   * passed by name: they are built after this, and the host's ports use it. */
-final class SandboxRepl(config: Config, policy: => Policy, host: => Host, tui: Tui):
+final class SandboxRepl(config: => Config, policy: => Policy, host: => Host, tui: Tui):
   @volatile private var live: Option[ReplSession] = None
 
   /** A session starting in the background, adopted by [[ensure]] or dropped by
