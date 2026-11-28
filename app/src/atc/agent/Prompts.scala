@@ -156,7 +156,8 @@ object Prompts:
        |   runners write most of their output to stderr): the REPL echo of a `ProcessResult` shows
        |   only the exit code and the stream lengths. A command runs with the user's own
        |   privileges and network; the `commands` patterns decide whether it may run, the `hosts` list
-       |   only governs your `http*` calls.
+       |   only governs your `http*` calls. Pass child environment overrides via `ExecOptions(env = ...)`,
+       |   not `NAME=value command`. Pass the same map to `requestExec(commands, reason, env = ...)`.
        |5. Report results by `println`ing them. The REPL also echoes top-level `val`s and the last
        |   expression, so end a snippet with a `println` or `()` rather than a large value you already
        |   printed.
