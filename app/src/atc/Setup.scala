@@ -2,7 +2,7 @@ package atc
 
 import atc.config.{Config, Configuration, KeyBindings, ModelListStore, ProjectTrust, ProviderPreset}
 import atc.llm.{ChatGPTAuth, ChatModel}
-import atc.perms.{Decision, PermissionRequest, Policy, ScopeId}
+import atc.perms.{Decision, Policy, ScopeId}
 import atc.platform.{Platform, PlatformPath}
 import atc.ui.Tui
 
@@ -108,17 +108,19 @@ object Setup:
             else "project key file" -> Config.keysPath(pending.root)
           val config = PlatformPath.display(file)
           val state = if pending.changed then "has changed since you trusted it" else "is not one you have trusted"
-          // The rows repeat what the repository wrote: show hidden characters as escapes.
-          val details = pending.grants.describe ++
-            Option.when(pending.environmentRemoved)("no longer defines child environment override rules")
-          val rows = details.map(row => "    " + PermissionRequest.visible(row))
+          if pending.previous.isEmpty && pending.grants.environment.isEmpty && pending.grants.isEmpty then
+            tui.info("The project no longer defines child environment override rules.")
+          else if pending.changed && pending.previous.isEmpty then
+            tui.info("The previous approval has no grant details; showing all current grants.")
+          else if pending.changed then
+            tui.info("Key values and some model settings are not shown and may also have changed.")
           if !interactive then
             tui.warn(s"$config $state, so this run goes without what it adds (--approve-all takes it):")
-            rows.foreach(tui.println)
+            pending.diff.foreach(tui.diffLine)
             current
           else
             tui.warn(s"The $what $config $state. It:")
-            rows.foreach(tui.println)
+            pending.diff.foreach(tui.diffLine)
             val trustIt = "Trust it"
             val without = "Run without these grants"
             val answer =
