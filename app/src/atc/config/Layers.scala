@@ -86,6 +86,7 @@ object ConfigLayer:
     try
       val config = upickle.default.read[Config](json)
       ConfigValidation.requireExact(json, config)
+      config.env.foreach((name, value) => atc.perms.EnvironmentRule.parse(name, value, granting = true))
       config
     catch case e: Exception => throw IllegalArgumentException(s"Invalid config $where: ${failure(e, "")}")
 
@@ -158,6 +159,12 @@ final case class Configuration(
   def catalog(discover: ModelSpec => List[ModelSpec], store: ModelListStore): ModelCatalog =
     ModelCatalog.from(settings, keys, Some(discover), Some(store))
 
+  /** Keep rules from each layer so an overlapping restriction cannot be replaced. */
+  def environmentRules: List[atc.perms.EnvironmentRule] = layers.flatMap: layer =>
+    layer.config.env.toList.sortBy(_._1).map((name, value) =>
+      atc.perms.EnvironmentRule.parse(name, value, layer.origin.grants)
+    )
+
   /** The granting layers alone, without what a project layer adds or turns off. */
   def granting: Configuration = Configuration.combine(layers.filter(_.origin.grants), keys)
 
@@ -167,7 +174,7 @@ object Configuration:
     * else (models, providers, instructions, and the `commands` / `hosts` lists,
     * which every layer may add to) merges in layer order. */
   private val PolicyKeys =
-    Set("files", "denyCommands", "denyHosts") ++
+    Set("files", "denyCommands", "denyHosts", "env") ++
       Set("mode", "safeMode", "respectGitignore") ++
       Set("executionTimeoutMs", "maxToolCalls", "maxToolOutputChars")
 
