@@ -643,15 +643,22 @@ class LayerSuite extends munit.FunSuite:
     Files.writeString(Config.projectPath(w.cwd), """{ "commands": ["keep command", "new command"] }""")
     Files.writeString(keys, "NEW_KEY=private-new\n")
     val pending = ProjectTrust.pending(w.cwd, atcDir).get
+    import ProjectTrust.DiffPart.*
+    val config = PlatformPath.display(Config.projectPath(w.cwd))
     assertEquals(
       pending.diff,
       List(
-        "- command: old command",
-        "- host: old.example",
-        "- key binding: OLD_KEY",
-        "+ command: new command",
-        "+ key binding: NEW_KEY",
-        "  command: keep command",
+        List(
+          Plain("pre-approves the commands "),
+          Plain("keep command"),
+          Plain(", "),
+          Added(s"new command (now in $config)"),
+          Plain(", "),
+          Removed(s"old command (was in $config)")
+        ),
+        List(Plain("allows the hosts "), Removed(s"old.example (was in $config)")),
+        List(Removed(s"key binding: OLD_KEY (was in ${PlatformPath.display(keys)})")),
+        List(Added(s"key binding: NEW_KEY (now in ${PlatformPath.display(keys)})")),
       )
     )
     assert(!Files.readString(atcDir.resolve(ProjectTrust.StoreFile)).nn.contains("private-old"))
@@ -666,7 +673,10 @@ class LayerSuite extends munit.FunSuite:
       None,
       w.globalPath,
       approveProject = pending =>
-        assertEquals(pending.diff, List("+ command: first command"))
+        assertEquals(
+          pending.diff.map(_.map(_.text).mkString),
+          List(s"pre-approves the commands + first command (now in ${PlatformPath.display(path)})")
+        )
         Files.writeString(path, """{ "commands": ["later command"] }""")
         ProjectTrust.trust(pending, w.globalPath.getParent.nn)
         true,

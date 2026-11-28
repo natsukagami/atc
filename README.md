@@ -386,7 +386,7 @@ shown it to you and you chose to trust it; ATC asks again when that part changes
 config that belongs to another user is ignored.
 `/config` shows the current settings and permission policy without printing API keys.
 `/config reload` rereads the files. Startup and reload show `+` additions and `-` removals
-when a project needs approval again. If you decline, the config loads without those project
+with their source file paths when a project needs approval again. If you decline, the config loads without those project
 grants. When a reload applies changes, it keeps the conversation but resets the sandbox,
 stops its background work, and clears temporary permission grants. `/config edit` opens
 the settings menu; `/config <setting> <value>` can also change a setting for the session

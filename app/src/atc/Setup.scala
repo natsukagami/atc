@@ -2,7 +2,7 @@ package atc
 
 import atc.config.{Config, Configuration, KeyBindings, ModelListStore, ProjectTrust, ProviderPreset}
 import atc.llm.{ChatGPTAuth, ChatModel}
-import atc.perms.{Decision, PermissionRequest, Policy, ScopeId}
+import atc.perms.{Decision, Policy, ScopeId}
 import atc.platform.{Platform, PlatformPath}
 import atc.ui.Tui
 
@@ -137,7 +137,7 @@ object Setup:
       tui.info("The previous approval has no grant details; showing all current grants.")
     else if pending.changed then
       tui.info("Key values and some model settings are not shown and may also have changed.")
-    pending.diff.foreach(row => tui.println("    " + PermissionRequest.visible(row)))
+    pending.diff.foreach(tui.diffLine)
     if !interactive then
       tui.warn("Running without these grants (--approve-all takes them).")
       false

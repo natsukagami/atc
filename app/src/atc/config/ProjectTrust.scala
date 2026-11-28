@@ -49,21 +49,52 @@ object ProjectTrust:
   /** Grants of the project at `root` the user has not trusted, and whether an earlier
     * version of them was trusted. */
   final case class Pending(root: Path, grants: Grants, changed: Boolean, previous: Option[List[String]] = None):
-    def diff: List[String] =
+    def diff: List[List[DiffPart]] =
+      import DiffPart.*
       val next = rows(grants)
       val before = previous.getOrElse(Nil)
-      val removed = before.filterNot(next.contains).map("- " + _)
-      val added = next.filterNot(before.contains).map("+ " + _)
-      val unchanged = next.filter(before.contains).map("  " + _)
-      removed ++ added ++ unchanged
+      val nextSet = next.toSet
+      val beforeSet = before.toSet
+      val config = PlatformPath.display(Config.projectPath(root))
+      def grouped(label: String, prefix: String, current: List[String]): Option[List[DiffPart]] =
+        val removed = before.filter(row => row.startsWith(prefix) && !nextSet(row)).map(_.stripPrefix(prefix))
+        val (unchanged, added) = current.distinct.partition(value => beforeSet(prefix + value))
+        val entries = List(
+          Option.when(unchanged.nonEmpty)(Plain(unchanged.mkString(", "))),
+          Option.when(added.nonEmpty)(Added(s"${added.mkString(", ")} (now in $config)")),
+          Option.when(removed.nonEmpty)(Removed(s"${removed.mkString(", ")} (was in $config)")),
+        ).flatten
+        Option.when(entries.nonEmpty)(Plain(label) :: entries.flatMap(entry => List(Plain(", "), entry)).drop(1))
+
+      def separate(row: String): Boolean = !row.startsWith(CommandPrefix) && !row.startsWith(HostPrefix)
+      def source(row: String): String =
+        if row.startsWith(KeyBindingPrefix) then PlatformPath.display(Config.keysPath(root)) else config
+      val removed = before.filter(row => separate(row) && !nextSet(row))
+        .map(row => List(Removed(s"$row (was in ${source(row)})")))
+      val rest = next.filter(separate).map: row =>
+        List(if beforeSet(row) then Plain(row) else Added(s"$row (now in ${source(row)})"))
+      List(
+        grouped("pre-approves the commands ", CommandPrefix, grants.commands),
+        grouped("allows the hosts ", HostPrefix, grants.hosts),
+      ).flatten ++ removed ++ rest
+
+  enum DiffPart(val text: String):
+    case Plain(value: String) extends DiffPart(value)
+    case Added(value: String) extends DiffPart("+ " + value)
+    case Removed(value: String) extends DiffPart("- " + value)
+
+  private val CommandPrefix = "command: "
+  private val HostPrefix = "host: "
+
+  private val KeyBindingPrefix = "key binding: "
 
   private def rows(grants: Grants): List[String] =
     val classified = grants.classifiedModel.map: model =>
       val definition = if grants.classifiedAs.isEmpty then "" else s" → ${grants.classifiedAs.mkString(", ")}"
       s"classified model: $model$definition"
-    grants.commands.distinct.map("command: " + _) ++
-      grants.hosts.distinct.map("host: " + _) ++
-      grants.keys.map("key binding: " + _) ++ classified.toList ++
+    grants.commands.distinct.map(CommandPrefix + _) ++
+      grants.hosts.distinct.map(HostPrefix + _) ++
+      grants.keys.map(KeyBindingPrefix + _) ++ classified.toList ++
       Option.when(grants.webSearch)("provider web search (not limited by allowed hosts)")
 
   private case class Recorded(fingerprint: String, rows: Option[List[String]])
@@ -120,11 +151,11 @@ object ProjectTrust:
     val json = new ujson.Obj(ujson.copy(layer.json).obj)
     // A `null` stays: only `classifiedModel` may be null, which unsets the global one and so
     // sends classified data to no model.
-    for key <- Removed if json.value.get(key).exists(!_.isNull) do json.value.remove(key)
+    for key <- GrantFields if json.value.get(key).exists(!_.isNull) do json.value.remove(key)
     for entry <- webSearchEntries(json) do entry.remove("webSearch")
     layer.copy(json = json, config = ConfigLayer.settings(json, layer.path.fold("")(_.toString)))
 
-  private val Removed = Set("commands", "hosts", "classifiedModel")
+  private val GrantFields = Set("commands", "hosts", "classifiedModel")
 
   /** The top-level object and the model entries of `json` that turn web search on. */
   private def webSearchEntries(json: ujson.Obj): List[mutable.Map[String, ujson.Value]] =
